@@ -1,12 +1,15 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; base-uri 'none'; form-action 'none'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self'"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>gui4aws — an AWS desktop console built for deliberate work</title>
   <meta name="description" content="{{ .Site.Params.description }}"><meta name="robots" content="index, follow">
   <link rel="canonical" href="{{ .Permalink }}">
   <meta property="og:type" content="website"><meta property="og:title" content="gui4aws — an AWS desktop console built for deliberate work"><meta property="og:description" content="{{ .Site.Params.description }}"><meta property="og:url" content="{{ .Permalink }}">
-  <link rel="stylesheet" href="{{ "css/site.css" | relURL }}">
+  {{ $css := resources.Get "css/site.css" | minify | fingerprint }}
+  <link rel="stylesheet" href="{{ $css.RelPermalink }}" integrity="{{ $css.Data.Integrity }}">
 </head>
 <body><div class="shell">
   <header class="topbar"><a class="brand" href="{{ .Site.Home.RelPermalink }}"><span class="brand-icon">g<span>4</span></span>gui4aws</a><nav aria-label="Main navigation"><a href="#workspace">Workspace</a><a href="#safety">How it works</a><a href="https://gui4aws.readthedocs.io/en/latest/">Docs ↗</a><a class="nav-github" href="https://github.com/matthewdeanmartin/gui4aws">GitHub ↗</a></nav></header>
