@@ -4,22 +4,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
+## [1.3.0] - 2026-12-31
 ### Added
-
 - Search all 17 services and 45 resource views from the sidebar. Press **Ctrl+L** to start a search and **Enter** to open the first match.
 - Inspect a selected resource in a resizable pane. For an Aurora cluster, create a snapshot from the cluster header or select a member under **Instances** to see its actions.
 
 ### Changed
-
 - The header shows the active target, profile, and region. **Connection settings** holds the execution mode, partition, endpoint URL, and network settings.
 - **Find in these rows** searches loaded resources as plain text. **Advanced filter** accepts a JMESPath expression.
 - Emulator logs, the request queue, and the cache are grouped under **Diagnostics**. Output history opens on demand and expands when a request fails.
 - Configure, review, and run a write in one window. The review shows the destination, inputs, and generated AWS CLI and Python scripts. Destructive operations retain typed confirmation.
 
 ### Fixed
-
 - ECS fills the cluster picker from both boto3 and AWS CLI responses. Changing clusters refreshes the dependent service choices, including when the task list refreshes at the same time.
 - Creating an SQS queue now sends its visibility timeout as a queue attribute. FIFO queue names also set the required FIFO attribute.
 
