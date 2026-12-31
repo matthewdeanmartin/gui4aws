@@ -34,7 +34,7 @@ __all__ = ["SERVICE"]
 
 _CLUSTERS_SOURCE = EagerChoiceSource(
     action_id=LIST_CLUSTERS.action_id,
-    jmespath="clusterArns[]",
+    jmespath="clusters[].clusterArn || clusterArns[]",
 )
 
 
@@ -58,6 +58,7 @@ SERVICE = ServiceDefinition(
             row_actions=(
                 RowAction(
                     action_id=CREATE_CLUSTER.action_id,
+                    placement="collection",
                     button_label="Create Cluster",
                     prefill={},
                 ),
@@ -91,6 +92,7 @@ SERVICE = ServiceDefinition(
                 ),
                 RowAction(
                     action_id=CREATE_SERVICE.action_id,
+                    placement="collection",
                     button_label="Create Service",
                     prefill={"cluster": "cluster_name"},
                 ),
@@ -137,6 +139,7 @@ SERVICE = ServiceDefinition(
                 ),
                 RowAction(
                     action_id=RUN_TASK.action_id,
+                    placement="collection",
                     button_label="Run Task",
                     prefill={"cluster": "cluster_name", "task_definition": "task_definition"},
                 ),

@@ -23,7 +23,7 @@ class StatusBar(ttk.Frame):
         self.last_action_var = tk.StringVar(value="—")
         self.context_var = tk.StringVar(value=self.context_text())
 
-        ttk.Label(self, textvariable=self.status_var, width=12).grid(row=0, column=0, padx=8, pady=2)
+        ttk.Label(self, textvariable=self.status_var, anchor="w").grid(row=0, column=0, padx=8, pady=2)
         ttk.Separator(self, orient="vertical").grid(row=0, column=1, sticky="ns", padx=4)
         ttk.Label(self, text="Last action:").grid(row=0, column=2)
         ttk.Label(self, textvariable=self.last_action_var).grid(row=0, column=3, padx=4)
@@ -45,7 +45,4 @@ class StatusBar(ttk.Frame):
     def context_text(self) -> str:
         """Generate a human-readable summary of the current application context."""
         ctx = self.context
-        return (
-            f"mode={ctx.mode}  profile={ctx.profile_name or '(env)'}  "
-            f"region={ctx.region_name}  endpoint={ctx.endpoint_config.mode}"
-        )
+        return f"{ctx.mode.value}  ·  {ctx.endpoint_config.mode.display_label}  ·  {ctx.region_name}"

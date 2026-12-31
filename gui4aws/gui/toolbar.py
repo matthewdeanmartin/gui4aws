@@ -43,7 +43,7 @@ class Toolbar(ttk.Frame):
         on_network_settings: Callable[[], None] | None = None,
         **kwargs: Any,
     ) -> None:
-        super().__init__(parent, **kwargs)
+        super().__init__(parent, style="Header.TFrame", padding=(12, 6), **kwargs)
         self.context = context
         self.on_change = on_change or (lambda: None)
         self.on_target_changed_cb = on_target_changed or (lambda mode: None)
@@ -57,25 +57,27 @@ class Toolbar(ttk.Frame):
         # Remembers the last real profile so it can be restored when returning to AWS.
         self._saved_profile = context.profile_name or "(none)"
 
-        col = 0
-
-        self.mode_var = tk.StringVar(value=str(context.mode))
-        ttk.Label(self, text="Mode:").grid(row=0, column=col, padx=(8, 4), pady=4)
-        col += 1
+        self.settings = ttk.Frame(self, padding=8)
+        self.settings.grid(row=1, column=0, columnspan=10, sticky="ew", pady=(6, 0))
+        self.settings.grid_remove()
+        ttk.Label(self, text="AWS browser", style="Title.Header.TLabel").grid(row=0, column=0, sticky="w")
+        self.grid_columnconfigure(0, weight=1)
+        col = 1
+        self.mode_var = tk.StringVar(value=context.mode.value)
+        ttk.Label(self.settings, text="Execution mode").grid(row=0, column=0, sticky="w")
         mode_combo = ttk.Combobox(
-            self,
+            self.settings,
             textvariable=self.mode_var,
-            values=[ExecutionMode.AWS_CLI.value, ExecutionMode.BOTO3.value],
+            values=[mode.value for mode in ExecutionMode],
             state="readonly",
-            width=10,
+            width=12,
         )
-        mode_combo.grid(row=0, column=col, padx=4, pady=4)
+        mode_combo.grid(row=1, column=0, padx=(0, 10))
         mode_combo.bind("<<ComboboxSelected>>", self.on_mode_changed)
-        col += 1
 
         # ── Target selector — the single source of truth for the endpoint ─────
         self.target_var = tk.StringVar()
-        ttk.Label(self, text="Target:").grid(row=0, column=col, padx=(16, 4))
+        ttk.Label(self, text="Target", style="Header.TLabel").grid(row=0, column=col, padx=(16, 4))
         col += 1
         self._target_modes = [EndpointMode.AWS, EndpointMode.MOTO, EndpointMode.ROBOTOCORE, EndpointMode.CUSTOM]
         self.target_combo = ttk.Combobox(
@@ -91,7 +93,7 @@ class Toolbar(ttk.Frame):
         col += 1
 
         self.profile_var = tk.StringVar(value=context.profile_name or "(none)")
-        ttk.Label(self, text="Profile:").grid(row=0, column=col, padx=(16, 4))
+        ttk.Label(self, text="Profile", style="Header.TLabel").grid(row=0, column=col, padx=(16, 4))
         col += 1
         profile_values = ["(none)", *list(profiles)]
         self.profile_combo = ttk.Combobox(self, textvariable=self.profile_var, values=profile_values, width=18)
@@ -101,7 +103,7 @@ class Toolbar(ttk.Frame):
         col += 1
 
         # ── Partition / Region compound group ────────────────────────────────
-        pr_frame = ttk.Frame(self)
+        pr_frame = ttk.Frame(self, style="Header.TFrame")
         pr_frame.grid(row=0, column=col, padx=(16, 4), pady=4)
         col += 1
 
@@ -109,7 +111,7 @@ class Toolbar(ttk.Frame):
         partition_labels = [f"{pid} ({info[1]})" for pid, info in AWS_PARTITIONS.items()]
         self.partition_ids = list(AWS_PARTITIONS.keys())
         partition_combo = ttk.Combobox(
-            pr_frame,
+            self.settings,
             textvariable=self.partition_var,
             values=partition_labels,
             state="readonly",
@@ -117,11 +119,12 @@ class Toolbar(ttk.Frame):
         )
         idx = self.partition_ids.index(context.partition) if context.partition in self.partition_ids else 0
         partition_combo.current(idx)
-        partition_combo.grid(row=0, column=0, padx=(0, 2))
+        ttk.Label(self.settings, text="Partition").grid(row=0, column=1, sticky="w")
+        partition_combo.grid(row=1, column=1, padx=(0, 10))
         partition_combo.bind("<<ComboboxSelected>>", self.on_partition_changed)
         self.partition_combo = partition_combo
 
-        ttk.Label(pr_frame, text="/").grid(row=0, column=1, padx=2)
+        ttk.Label(pr_frame, text="Region", style="Header.TLabel").grid(row=0, column=1, padx=2)
 
         self.region_var = tk.StringVar(value=context.region_name)
         self.region_combo = ttk.Combobox(pr_frame, textvariable=self.region_var, values=list(regions), width=16)
@@ -130,23 +133,16 @@ class Toolbar(ttk.Frame):
         self.region_combo.bind("<FocusOut>", self.on_region_changed)
 
         # Endpoint URL — editable only for Custom; read-only display otherwise.
-        ttk.Label(self, text="URL:").grid(row=0, column=col, padx=(16, 4))
-        col += 1
+        ttk.Label(self.settings, text="Endpoint URL").grid(row=0, column=2, sticky="w")
         self.endpoint_url_var = tk.StringVar(value=context.endpoint_config.endpoint_url or "")
-        self.url_entry = ttk.Entry(self, textvariable=self.endpoint_url_var, width=26)
-        self.url_entry.grid(row=0, column=col, padx=4)
-        self.url_entry.bind("<FocusOut>", self.on_endpoint_url_changed)
+        self.url_entry = ttk.Entry(self.settings, textvariable=self.endpoint_url_var, width=34)
+        self.url_entry.grid(row=1, column=2, sticky="ew", padx=(0, 10))
         self.url_entry.bind("<Return>", self.on_endpoint_url_changed)
-        col += 1
-
-        clear_cache_btn = ttk.Button(self, text="Clear Cache", command=self.on_clear_cache, width=11)
-        clear_cache_btn.grid(row=0, column=col, padx=(16, 4), pady=4)
-        col += 1
-
-        # Proxy / TLS settings — for users behind a corporate proxy or a
-        # TLS-inspecting firewall whose cert must be trusted.
-        self.network_btn = ttk.Button(self, text="🌐 Network…", command=self.on_network_settings, width=12)
-        self.network_btn.grid(row=0, column=col, padx=(4, 8), pady=4)
+        self.url_entry.bind("<FocusOut>", self.on_endpoint_url_changed)
+        self.network_btn = ttk.Button(self.settings, text="Network settings", command=self.on_network_settings)
+        self.network_btn.grid(row=1, column=3)
+        self.settings_btn = ttk.Button(self, text="Connection settings", command=self.toggle_settings)
+        self.settings_btn.grid(row=0, column=col, padx=(12, 0))
 
         # ``endpoint_mode_var`` mirrors the resolved endpoint mode for the rest
         # of the app (dispatch_result, diagnostics) which reads/writes it.
@@ -160,6 +156,13 @@ class Toolbar(ttk.Frame):
     def _target_index(self, mode: EndpointMode) -> int:
         return self._target_modes.index(mode) if mode in self._target_modes else 0
 
+    def toggle_settings(self) -> None:
+        """Expand or collapse the connection controls below the header."""
+        if self.settings.winfo_manager():
+            self.settings.grid_remove()
+        else:
+            self.settings.grid()
+
     def selected_target(self) -> EndpointMode:
         """Return the EndpointMode currently chosen in the Target combobox."""
         idx = self.target_combo.current()
@@ -170,6 +173,10 @@ class Toolbar(ttk.Frame):
     def on_target_selected(self, event: object = None) -> None:
         """Hand a Target change to MainWindow, which orchestrates start/stop."""
         del event
+        if self.selected_target() is EndpointMode.CUSTOM:
+            self.settings.grid()
+            self.url_entry.configure(state="normal")
+            self.url_entry.focus_set()
         self.on_target_changed_cb(self.selected_target())
 
     def set_target(self, mode: EndpointMode) -> None:
@@ -274,6 +281,9 @@ class Toolbar(ttk.Frame):
         url = self.endpoint_url_var.get().strip() or None
         if url is None:
             return
+        if self.context.endpoint_config.mode is not EndpointMode.CUSTOM:
+            self.on_target_changed_cb(EndpointMode.CUSTOM)
+            return
         self.context.set_endpoint(EndpointMode.CUSTOM, url)
         self.endpoint_mode_var.set(EndpointMode.CUSTOM.value)
         self.on_change()
@@ -282,4 +292,4 @@ class Toolbar(ttk.Frame):
         """Bold the Network button when non-default proxy/TLS settings are active."""
         active = not self.context.network_config.is_default()
         with contextlib.suppress(tk.TclError):
-            self.network_btn.configure(text="🌐 Network *" if active else "🌐 Network…")
+            self.network_btn.configure(text="Network settings *" if active else "Network settings")

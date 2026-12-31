@@ -26,6 +26,7 @@ SERVICE = ServiceDefinition(
             row_actions=(
                 RowAction(
                     action_id=VERIFY_EMAIL_IDENTITY.action_id,
+                    placement="collection",
                     button_label="Verify Email",
                     prefill={},
                 ),

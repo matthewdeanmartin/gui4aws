@@ -53,6 +53,7 @@ SERVICE = ServiceDefinition(
                 ),
                 RowAction(
                     action_id=CREATE_HOSTED_ZONE.action_id,
+                    placement="collection",
                     button_label="Create Zone",
                     prefill={},
                 ),

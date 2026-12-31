@@ -46,6 +46,7 @@ SERVICE = ServiceDefinition(
                 ),
                 RowAction(
                     action_id=CREATE_BACKUP_VAULT.action_id,
+                    placement="collection",
                     button_label="Create Vault",
                     prefill={},
                 ),
@@ -66,6 +67,7 @@ SERVICE = ServiceDefinition(
             row_actions=(
                 RowAction(
                     action_id=CREATE_BACKUP_PLAN.action_id,
+                    placement="collection",
                     button_label="Add Schedule",
                     prefill={},
                 ),
@@ -132,6 +134,7 @@ SERVICE = ServiceDefinition(
             row_actions=(
                 RowAction(
                     action_id=START_BACKUP_JOB.action_id,
+                    placement="collection",
                     button_label="New Backup",
                     prefill={},
                 ),
@@ -144,6 +147,7 @@ SERVICE = ServiceDefinition(
             row_actions=(
                 RowAction(
                     action_id=START_RESTORE_JOB.action_id,
+                    placement="collection",
                     button_label="New Restore",
                     prefill={},
                 ),

@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 __all__ = [
     "ActionDefinition",
@@ -195,6 +195,7 @@ class RowAction:
     action_id: str
     button_label: str
     prefill: Mapping[str, str] = field(default_factory=dict)
+    placement: Literal["selection", "collection", "primary"] = "selection"
 
 
 @dataclass(frozen=True)

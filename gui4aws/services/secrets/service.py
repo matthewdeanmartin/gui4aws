@@ -58,6 +58,7 @@ SERVICE = ServiceDefinition(
                 ),
                 RowAction(
                     action_id=CREATE_SECRET.action_id,
+                    placement="collection",
                     button_label="Create Secret",
                     prefill={},
                 ),

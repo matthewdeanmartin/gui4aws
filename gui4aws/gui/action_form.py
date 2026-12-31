@@ -72,7 +72,7 @@ class ActionForm(ttk.Frame):
                 var.trace_add("write", lambda *_args, callback=on_change: callback())
             widget.grid(row=row_index, column=1, sticky="ew", padx=8, pady=2)
             if field.help_text:
-                ttk.Label(self, text=field.help_text, foreground="gray").grid(
+                ttk.Label(self, text=field.help_text, foreground="#42596d", wraplength=230, justify="left").grid(
                     row=row_index, column=2, sticky="w", padx=8
                 )
 

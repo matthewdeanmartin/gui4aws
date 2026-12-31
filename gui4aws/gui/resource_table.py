@@ -42,10 +42,13 @@ class ResourceTable(ttk.Frame):
         for column in self.columns:
             self.tree.heading(
                 column,
-                text=column,
+                text=column.replace("_", " ").capitalize(),
                 command=partial(self.sort_by, column, False),
             )
-            self.tree.column(column, anchor="w", width=160, stretch=True)
+            first = column == self.columns[0]
+            self.tree.column(
+                column, anchor="w", width=230 if first else 130, minwidth=150 if first else 75, stretch=True
+            )
 
         # Style for deleted / pending-deletion rows: dimmed foreground.
         self.tree.tag_configure("deleted", foreground="#999999")
@@ -54,6 +57,9 @@ class ResourceTable(ttk.Frame):
         self.tree.configure(yscrollcommand=scroll_y.set)
         self.tree.grid(row=0, column=0, sticky="nsew")
         scroll_y.grid(row=0, column=1, sticky="ns")
+        scroll_x = ttk.Scrollbar(self, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(xscrollcommand=scroll_x.set)
+        scroll_x.grid(row=1, column=0, sticky="ew")
         self.grid_rowconfigure(0, weight=1)
         self.grid_columnconfigure(0, weight=1)
 

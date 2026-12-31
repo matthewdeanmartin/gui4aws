@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any
 
@@ -79,6 +80,28 @@ LIST_QUEUES = ActionDefinition(
 )
 
 
+def create_queue_params(inputs: Mapping[str, str]) -> dict[str, Any]:
+    """Translate the queue form into the SQS attribute map."""
+    name = inputs.get("queue_name", "")
+    params: dict[str, Any] = {"QueueName": name}
+    attributes = {"FifoQueue": "true"} if name.endswith(".fifo") else {}
+    timeout = inputs.get("visibility_timeout", "").strip()
+    if timeout:
+        attributes["VisibilityTimeout"] = timeout
+    if attributes:
+        params["Attributes"] = attributes
+    return params
+
+
+def create_queue_args(inputs: Mapping[str, str]) -> list[str]:
+    """Render the same queue attributes for AWS CLI execution and review."""
+    params = create_queue_params(inputs)
+    args = ["--queue-name", params["QueueName"]]
+    if "Attributes" in params:
+        args.extend(["--attributes", json.dumps(params["Attributes"])])
+    return args
+
+
 CREATE_QUEUE = ActionDefinition(
     action_id="sqs.create_queue",
     display_name="Create queue",
@@ -107,6 +130,8 @@ CREATE_QUEUE = ActionDefinition(
     result_view=ResultViewDefinition(kind=ResultViewKind.RAW_JSON, title="Create queue result"),
     iam_permissions=("sqs:CreateQueue",),
     description="Create a new SQS queue.",
+    boto3_params_builder=create_queue_params,
+    cli_args_builder=create_queue_args,
     cache_refresh_nav_ids=("queues",),
 )
 

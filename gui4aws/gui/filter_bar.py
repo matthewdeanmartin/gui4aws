@@ -27,7 +27,7 @@ __all__ = ["FilterBar"]
 logger = logging.getLogger(__name__)
 
 
-class FilterBar(ttk.LabelFrame):
+class FilterBar(ttk.Frame):
     """A reusable input bar that drives the resource list above it.
 
     The bar exposes two callbacks:
@@ -48,7 +48,7 @@ class FilterBar(ttk.LabelFrame):
         on_field_change: Callable[[str, str], None] | None = None,
         **kwargs: Any,
     ) -> None:
-        super().__init__(parent, text="Filter", **kwargs)
+        super().__init__(parent, **kwargs)
         self.on_refresh = on_refresh
         self.on_client_filter = on_client_filter
         self.on_field_change = on_field_change
@@ -67,6 +67,8 @@ class FilterBar(ttk.LabelFrame):
         self.suppress_change: bool = False
 
         # Client-side JMESPath filter — persistent across nav switches if user wants it.
+        self.advanced = tk.BooleanVar(value=False)
+        self.feedback = tk.StringVar()
         self.client_var = tk.StringVar()
         self.client_after_id: str | None = None
         self.client_var.trace_add("write", lambda *_: self.on_client_change())
@@ -81,6 +83,8 @@ class FilterBar(ttk.LabelFrame):
         self.fields = tuple(fields)
         # Reset client filter when nav changes — a JMESPath for clusters makes no
         # sense applied to a snapshots table.
+        self.feedback.set("")
+        self.advanced.set(False)
         self.client_var.set("")
         self.render(list(self.fields), values or {})
 
@@ -104,6 +108,8 @@ class FilterBar(ttk.LabelFrame):
         if combo is None:
             return
         combo.configure(values=choices)
+        if not choices:
+            self.variables[field_name].set("")
         if not auto_select:
             return
         var = self.variables.get(field_name)
@@ -130,9 +136,11 @@ class FilterBar(ttk.LabelFrame):
         self.suppress_change = True
         col = 0
         # Service-side filter fields ──────────────────────────────────────────
-        for fld in fields:
+        for index, fld in enumerate(fields):
+            row, group = divmod(index, 2)
+            col = group * 2
             ttk.Label(self.inner, text=fld.label + (" *" if fld.required else "") + ":").grid(
-                row=0, column=col, sticky="w", padx=(4, 2), pady=2
+                row=row, column=col, sticky="w", padx=(4, 2), pady=2
             )
             col += 1
             initial = prefill.get(fld.name, fld.default or "")
@@ -168,38 +176,43 @@ class FilterBar(ttk.LabelFrame):
                 entry = ttk.Entry(self.inner, textvariable=var, width=24)
                 entry.bind("<Return>", lambda _e: self.fire_refresh())
                 widget = entry
-            widget.grid(row=0, column=col, sticky="w", padx=(0, 8), pady=2)
+            widget.grid(row=row, column=col, sticky="w", padx=(0, 8), pady=2)
             col += 1
 
-        # Refresh button — always present, even when no service-side fields exist.
-        ttk.Button(self.inner, text="Refresh", command=self.fire_refresh).grid(row=0, column=col, padx=(4, 8), pady=2)
-        col += 1
-
-        # Client-side JMESPath filter ─────────────────────────────────────────
-        ttk.Separator(self.inner, orient="vertical").grid(row=0, column=col, sticky="ns", padx=4)
-        col += 1
-        ttk.Label(self.inner, text="Filter rows (JMESPath):").grid(row=0, column=col, sticky="w", padx=(4, 2), pady=2)
-        col += 1
-        client_entry = ttk.Entry(self.inner, textvariable=self.client_var, width=30)
-        client_entry.grid(row=0, column=col, sticky="ew", padx=(0, 4), pady=2)
-        client_entry.bind("<Return>", lambda _e: self.fire_client_filter())
-        col += 1
-        ttk.Button(self.inner, text="Apply", command=self.fire_client_filter, width=6).grid(
-            row=0, column=col, padx=(0, 4), pady=2
+        search = ttk.Frame(self.inner)
+        search.grid(row=(len(fields) + 1) // 2, column=0, columnspan=5, sticky="ew", pady=3)
+        ttk.Button(search, text="Refresh", command=self.fire_refresh).pack(side="left", padx=(0, 8))
+        self.search_label = ttk.Label(search, text="Find in these rows")
+        self.search_label.pack(side="left", padx=(0, 4))
+        self.search_entry = ttk.Entry(search, textvariable=self.client_var, width=28)
+        self.search_entry.pack(side="left", fill="x", expand=True)
+        self.search_entry.bind("<Return>", lambda _: self.fire_client_filter())
+        ttk.Checkbutton(search, text="Advanced filter", variable=self.advanced, command=self.change_search_mode).pack(
+            side="left", padx=6
         )
-        col += 1
-        # Hint as ghost label on the right.
-        ttk.Label(
-            self.inner,
-            text="e.g.  contains(status, 'available')   or just  prod",
-            foreground="gray",
-        ).grid(row=0, column=col, sticky="w", padx=4, pady=2)
-
+        self.feedback_label = ttk.Label(self.inner, textvariable=self.feedback, foreground="#84340b")
+        self.feedback_label.grid(row=(len(fields) + 1) // 2 + 1, column=0, columnspan=5, sticky="w")
+        self.feedback_label.grid_remove()
         # Now that all initial values have been written, allow change events
         # to flow to the listener.
         self.suppress_change = False
 
     # ── Internal: callbacks ──────────────────────────────────────────────────
+
+    def set_feedback(self, message: str) -> None:
+        """Show a validation message next to an invalid advanced filter."""
+        self.feedback.set(message)
+        if message:
+            self.feedback_label.grid()
+        else:
+            self.feedback_label.grid_remove()
+
+    def change_search_mode(self) -> None:
+        """Switch between literal text search and a JMESPath expression."""
+        self.client_var.set("")
+        self.search_label.configure(text="JMESPath expression" if self.advanced.get() else "Find in these rows")
+        self.search_entry.focus_set()
+        self.fire_client_filter()
 
     def fire_field_change(self, name: str, value: str) -> None:
         """Notify the listener that a service-side filter field value has changed.

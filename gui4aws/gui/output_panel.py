@@ -84,6 +84,7 @@ class OutputPanel(ttk.LabelFrame):
     def set_error(self, message: str) -> None:
         """Show an error — added to history without a raw payload."""
         self.set_result(message, None, cli="")
+        self.event_generate("<<OutputError>>")
 
     def open_json_viewer(self) -> None:
         """Open the full-screen JSON tree viewer for the active result."""

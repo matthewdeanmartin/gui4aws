@@ -37,6 +37,7 @@ SERVICE = ServiceDefinition(
             row_actions=(
                 RowAction(
                     action_id=CREATE_VPC.action_id,
+                    placement="collection",
                     button_label="Create VPC",
                     prefill={},
                 ),
@@ -65,6 +66,7 @@ SERVICE = ServiceDefinition(
             row_actions=(
                 RowAction(
                     action_id=CREATE_SUBNET.action_id,
+                    placement="collection",
                     button_label="Create Subnet",
                     prefill={"vpc_id": "vpc_id"},
                 ),
@@ -92,6 +94,7 @@ SERVICE = ServiceDefinition(
                 ),
                 RowAction(
                     action_id=CREATE_SECURITY_GROUP.action_id,
+                    placement="collection",
                     button_label="Create SG",
                     prefill={"vpc_id": "vpc_id"},
                 ),

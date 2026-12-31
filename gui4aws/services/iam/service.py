@@ -41,6 +41,7 @@ SERVICE = ServiceDefinition(
                 ),
                 RowAction(
                     action_id=CREATE_USER.action_id,
+                    placement="collection",
                     button_label="Create User",
                     prefill={},
                 ),
@@ -58,6 +59,7 @@ SERVICE = ServiceDefinition(
             row_actions=(
                 RowAction(
                     action_id=CREATE_GROUP.action_id,
+                    placement="collection",
                     button_label="Create Group",
                     prefill={},
                 ),
@@ -80,6 +82,7 @@ SERVICE = ServiceDefinition(
                 ),
                 RowAction(
                     action_id=CREATE_ROLE.action_id,
+                    placement="collection",
                     button_label="Create Role",
                     prefill={},
                 ),

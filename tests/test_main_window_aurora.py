@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
+from types import SimpleNamespace
 
 from gui4aws.execution.boto3_executor import Boto3Result
 from gui4aws.gui.main_window import MainWindow
@@ -14,7 +15,7 @@ from gui4aws.services.service_registry import ServiceRegistry
 @dataclass
 class FakePanel:
     sub_tables: dict[str, Any]
-    row: Any = None
+    current_row: Any = None
 
     def set_sub_tables(self, sub_tables: dict[str, Any]) -> None:
         self.sub_tables = sub_tables
@@ -67,7 +68,7 @@ def test_dispatch_result_updates_sub_tables_for_aurora_cluster() -> None:
         arn="arn1",
         kms_key_id=None,
     )
-    window.main_panel.row = cluster  # type: ignore[attr-defined]
+    window.main_panel.current_row = cluster  # type: ignore[misc]
 
     # Create a result for the LIST_CLUSTERS action
     result = Boto3Result(
@@ -126,7 +127,8 @@ def test_dispatch_result_for_sub_action_updates_sub_table_content() -> None:
         },
     )
 
-    window.dispatch_result("sub_ok", sub_action, (result, {}))
+    window.main_panel.current_row = SimpleNamespace(cluster_identifier="c1")  # type: ignore[misc]
+    window.dispatch_result("sub_ok", sub_action, (result, {"cluster_identifier": "c1"}))
 
     # main_panel.sub_tables should be updated
     assert "instances" in window.main_panel.sub_tables  # type: ignore[attr-defined]

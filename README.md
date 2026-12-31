@@ -1,8 +1,8 @@
 # gui4aws
 
-gui4aws is a Tkinter desktop console for browsing and managing selected AWS resources. The toolbar keeps the profile, region, execution mode, and endpoint visible; resource panels show lists, details, and output. Actions can be inspected as generated CLI or Python scripts.
+gui4aws is a Tkinter desktop console for browsing and managing selected AWS resources. The header shows the active target, profile, and region. Find a resource type in the sidebar, then select a row to inspect it. Write operations show their destination and generated CLI and Python scripts before execution.
 
-![gui4aws desktop window with service sidebar, browser, details, and output panels](https://raw.githubusercontent.com/matthewdeanmartin/gui4aws/main/docs/img/main_page.png)
+![Aurora cluster and member instance in the Robotocore resource browser](https://raw.githubusercontent.com/matthewdeanmartin/gui4aws/main/docs/img/main_page.png)
 
 ## Install and run
 

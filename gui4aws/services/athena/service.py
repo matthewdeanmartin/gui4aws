@@ -29,6 +29,7 @@ SERVICE = ServiceDefinition(
             row_actions=(
                 RowAction(
                     action_id=CREATE_WORK_GROUP.action_id,
+                    placement="collection",
                     button_label="Create Workgroup",
                     prefill={},
                 ),

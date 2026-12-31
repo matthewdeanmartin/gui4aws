@@ -44,6 +44,7 @@ SERVICE = ServiceDefinition(
                 ),
                 RowAction(
                     action_id=CREATE_BUCKET.action_id,
+                    placement="collection",
                     button_label="Create Bucket",
                     prefill={},
                 ),

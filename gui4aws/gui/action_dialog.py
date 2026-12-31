@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 import json
-import logging
 import tkinter as tk
 from collections.abc import Callable
 from tkinter import ttk
 from typing import Any
 
 from gui4aws.gui.action_form import ActionForm
-from gui4aws.gui.confirmation_dialog import TypedConfirmationDialog
 from gui4aws.gui.json_viewer_dialog import JsonViewerDialog
 from gui4aws.gui.review_dialog import (
-    ReviewDialog,
     confirmation_text_for,
     needs_review,
     needs_typed_confirmation,
@@ -22,8 +19,6 @@ from gui4aws.gui.review_dialog import (
 from gui4aws.models import ActionDefinition
 
 __all__ = ["ActionDialog"]
-
-logger = logging.getLogger(__name__)
 
 
 def size_and_center(win: tk.Toplevel) -> None:
@@ -46,16 +41,7 @@ def size_and_center(win: tk.Toplevel) -> None:
 
 
 class ActionDialog(tk.Toplevel):
-    """Single-popup dialog: form → live script preview → result panel.
-
-    Layout uses a vertical PanedWindow so the result panel grows with the window:
-      Top pane  — scrollable form + scripts
-      Bottom pane — result text (grows to fill remaining space)
-
-    Keyboard shortcuts:
-      Enter  — Run (when form is focused)
-      Escape — Cancel / close
-    """
+    """Configure an operation, review writes and view the result in one window."""
 
     def __init__(
         self,
@@ -63,6 +49,8 @@ class ActionDialog(tk.Toplevel):
         action: ActionDefinition,
         *,
         prefill: dict[str, str] | None = None,
+        destination: str = "",
+        operation_label: str = "",
         on_run: Callable[[ActionDefinition, dict[str, str]], None] | None = None,
         on_generate_scripts: Callable[[ActionDefinition, dict[str, str]], tuple[str, str]] | None = None,
     ) -> None:
@@ -71,6 +59,9 @@ class ActionDialog(tk.Toplevel):
         self._on_run_cb = on_run
         self._on_generate_scripts_cb = on_generate_scripts
         self.running = False
+        self.stage = "Configure"
+        self.operation_label = operation_label or action.display_name
+        self.reviewed_inputs: dict[str, str] = {}
         self._raw_result: Any = None
 
         self.title(action.display_name)
@@ -79,16 +70,19 @@ class ActionDialog(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self.on_cancel)
         self.bind("<Escape>", lambda _e: self.on_cancel())
 
-        # Root grid: paned area grows, then status bar and button bar are fixed.
-        self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(0, weight=1)
-
-        # ── Vertical PanedWindow: top=form+scripts, bottom=result ─────────────
-        paned = ttk.PanedWindow(self, orient="vertical")
-        paned.grid(row=0, column=0, sticky="nsew", padx=4, pady=(4, 0))
-
-        # ── Top pane: scrollable form area ────────────────────────────────────
-        top_canvas_frame = ttk.Frame(paned)
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(1, weight=1)
+        header = ttk.Frame(self, padding=(12, 8), style="Header.TFrame")
+        header.grid(row=0, column=0, sticky="ew")
+        self.step_label = ttk.Label(header, text="Configure", style="Title.Header.TLabel")
+        self.step_label.pack(side="left")
+        ttk.Label(header, text=destination, style="Header.TLabel").pack(side="right")
+        self.configure_page = ttk.Frame(self)
+        self.review_page = ttk.Frame(self, padding=10)
+        self.result_page = ttk.Frame(self, padding=10)
+        for page in (self.configure_page, self.review_page, self.result_page):
+            page.grid(row=1, column=0, sticky="nsew")
+        top_canvas_frame = self.configure_page
         top_canvas_frame.grid_columnconfigure(0, weight=1)
         top_canvas_frame.grid_rowconfigure(0, weight=1)
 
@@ -111,8 +105,6 @@ class ActionDialog(tk.Toplevel):
         form_container.bind("<Configure>", sync_scroll)
         canvas.bind("<Configure>", stretch)
 
-        paned.add(top_canvas_frame, weight=1)
-
         form_row = 0
 
         # Risk banner
@@ -128,9 +120,12 @@ class ActionDialog(tk.Toplevel):
             form_row += 1
 
         # Form
-        self.form = ActionForm(form_container, action, prefill=prefill, on_change=self.refresh_scripts)
+        self.form = ActionForm(form_container, action, prefill=prefill)
         self.form.grid(row=form_row, column=0, sticky="nsew", padx=8, pady=4)
         form_row += 1
+        for control in self.form.winfo_children():
+            if isinstance(control, ttk.Entry) and not isinstance(control, ttk.Combobox):
+                control.bind("<Return>", lambda _: self.on_run())
 
         # Description
         if action.description:
@@ -143,102 +138,107 @@ class ActionDialog(tk.Toplevel):
             ).grid(row=form_row, column=0, sticky="ew", padx=12, pady=(0, 4))
             form_row += 1
 
-        # Live script preview (for non-read-only actions)
-        self.cli_text: tk.Text | None = None
-        self.python_text: tk.Text | None = None
-        if needs_review(action):
-            script_frame = ttk.LabelFrame(form_container, text="Generated scripts")
-            script_frame.grid(row=form_row, column=0, sticky="nsew", padx=8, pady=4)
-            script_frame.grid_columnconfigure(0, weight=1)
-            script_frame.grid_columnconfigure(1, weight=1)
-            form_container.grid_rowconfigure(form_row, weight=1)
+        self.review_page.columnconfigure(0, weight=1)
+        self.review_page.rowconfigure(2, weight=1)
+        summary_frame = ttk.Frame(self.review_page)
+        summary_frame.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        self.summary = tk.Text(summary_frame, height=5, width=40, wrap="word", state="disabled")
+        self.summary.pack(side="left", fill="x", expand=True)
+        summary_scroll = ttk.Scrollbar(summary_frame, command=self.summary.yview)
+        summary_scroll.pack(side="right", fill="y")
+        self.summary.configure(yscrollcommand=summary_scroll.set)
+        self.confirmation = tk.StringVar()
+        self.confirm_entry: ttk.Entry | None = None
+        self.confirm_prompt = tk.StringVar()
+        if needs_typed_confirmation(action):
+            confirm = ttk.Frame(self.review_page)
+            confirm.grid(row=1, column=0, sticky="ew", pady=4)
+            ttk.Label(confirm, textvariable=self.confirm_prompt).pack(side="left")
+            self.confirm_entry = ttk.Entry(confirm, textvariable=self.confirmation)
+            self.confirm_entry.pack(side="left", padx=8)
+            self.confirm_entry.bind("<Return>", lambda _: self.on_run())
+        scripts = ttk.Notebook(self.review_page)
+        scripts.grid(row=2, column=0, sticky="nsew")
+        self.cli_text = self.script_page(scripts, "AWS CLI", self.copy_cli)
+        self.python_text = self.script_page(scripts, "Python (boto3)", self.copy_python)
 
-            cli_lf = ttk.LabelFrame(script_frame, text="AWS CLI")
-            cli_lf.grid(row=0, column=0, sticky="nsew", padx=4, pady=4)
-            cli_lf.grid_columnconfigure(0, weight=1)
-            cli_lf.grid_rowconfigure(0, weight=1)
-            self.cli_text = tk.Text(cli_lf, height=8, width=48, wrap="none", font=("Courier", 9))
-            self.cli_text.configure(state="disabled")
-            cli_scroll = ttk.Scrollbar(cli_lf, orient="vertical", command=self.cli_text.yview)
-            self.cli_text.configure(yscrollcommand=cli_scroll.set)
-            self.cli_text.grid(row=0, column=0, sticky="nsew")
-            cli_scroll.grid(row=0, column=1, sticky="ns")
-
-            py_lf = ttk.LabelFrame(script_frame, text="Python (boto3)")
-            py_lf.grid(row=0, column=1, sticky="nsew", padx=4, pady=4)
-            py_lf.grid_columnconfigure(0, weight=1)
-            py_lf.grid_rowconfigure(0, weight=1)
-            self.python_text = tk.Text(py_lf, height=8, width=48, wrap="none", font=("Courier", 9))
-            self.python_text.configure(state="disabled")
-            py_scroll = ttk.Scrollbar(py_lf, orient="vertical", command=self.python_text.yview)
-            self.python_text.configure(yscrollcommand=py_scroll.set)
-            self.python_text.grid(row=0, column=0, sticky="nsew")
-            py_scroll.grid(row=0, column=1, sticky="ns")
-
-            copy_bar = ttk.Frame(script_frame)
-            copy_bar.grid(row=1, column=0, columnspan=2, sticky="e", padx=4, pady=2)
-            ttk.Button(copy_bar, text="Copy CLI", command=self.copy_cli).grid(row=0, column=0, padx=2)
-            ttk.Button(copy_bar, text="Copy Python", command=self.copy_python).grid(row=0, column=1, padx=2)
-
-            form_row += 1
-            self.refresh_scripts()
-
-        # ── Bottom pane: result — fills remaining dialog height ───────────────
-        result_lf = ttk.LabelFrame(paned, text="Result")
-        result_lf.grid_columnconfigure(0, weight=1)
-        result_lf.grid_rowconfigure(1, weight=1)
-
-        result_btn_bar = ttk.Frame(result_lf)
-        result_btn_bar.grid(row=0, column=0, columnspan=2, sticky="ew", padx=4, pady=(4, 0))
-        ttk.Button(result_btn_bar, text="View JSON", command=self._open_json_viewer).pack(side="left", padx=2)
-
-        self.result_text = tk.Text(result_lf, wrap="word", font=("Courier", 9))
-        self.result_text.configure(state="disabled")
-        result_scroll = ttk.Scrollbar(result_lf, orient="vertical", command=self.result_text.yview)
-        result_hscroll = ttk.Scrollbar(result_lf, orient="horizontal", command=self.result_text.xview)
-        self.result_text.configure(yscrollcommand=result_scroll.set, xscrollcommand=result_hscroll.set)
-        self.result_text.grid(row=1, column=0, sticky="nsew")
-        result_scroll.grid(row=1, column=1, sticky="ns")
-        result_hscroll.grid(row=2, column=0, sticky="ew")
-
-        paned.add(result_lf, weight=2)
-
-        # ── Status label ──────────────────────────────────────────────────────
-        self.status_var = tk.StringVar(value="Fill in the form and click Run.")
-        ttk.Label(self, textvariable=self.status_var, foreground="gray").grid(
-            row=1, column=0, sticky="w", padx=12, pady=(4, 2)
+        self.result_page.columnconfigure(0, weight=1)
+        self.result_page.rowconfigure(1, weight=1)
+        self.json_button = ttk.Button(
+            self.result_page, text="View JSON", command=self._open_json_viewer, state="disabled"
         )
+        self.json_button.grid(row=0, column=0, sticky="w", pady=(0, 6))
+        self.result_text = tk.Text(self.result_page, wrap="word", state="disabled")
+        self.result_text.grid(row=1, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(self.result_page, command=self.result_text.yview)
+        scroll.grid(row=1, column=1, sticky="ns")
+        self.result_text.configure(yscrollcommand=scroll.set)
 
-        # ── Button bar ────────────────────────────────────────────────────────
-        btn_frame = ttk.Frame(self)
-        btn_frame.grid(row=2, column=0, sticky="e", padx=8, pady=8)
-
-        self.cancel_btn = ttk.Button(btn_frame, text="Cancel  [Esc]", command=self.on_cancel)
-        self.cancel_btn.grid(row=0, column=0, padx=4)
-
-        verb = "Run" if not needs_review(action) else "Review & Run"
-        self.run_btn = ttk.Button(btn_frame, text=f"{verb}  [Enter]", command=self.on_run)
-        self.run_btn.grid(row=0, column=1, padx=4)
-        self.bind("<Return>", lambda _e: self.on_run())
-
-        self.close_btn = ttk.Button(btn_frame, text="Close", command=self.destroy, state="disabled")
-        self.close_btn.grid(row=0, column=2, padx=4)
-
+        footer = ttk.Frame(self, padding=(12, 8))
+        footer.grid(row=2, column=0, sticky="ew")
+        self.status_var = tk.StringVar()
+        ttk.Label(footer, textvariable=self.status_var, wraplength=420).pack(side="left", fill="x", expand=True)
+        self.cancel_btn = ttk.Button(footer, text="Cancel", command=self.on_cancel)
+        self.cancel_btn.pack(side="right", padx=4)
+        self.run_btn = ttk.Button(
+            footer,
+            text="Review" if needs_review(action) else self.operation_label,
+            style="Primary.TButton",
+            command=self.on_run,
+        )
+        self.run_btn.pack(side="right", padx=4)
+        self.back_btn = ttk.Button(footer, text="Back", command=self.show_configure)
+        self.review_page.grid_remove()
+        self.result_page.grid_remove()
+        self.configure_page.grid()
         size_and_center(self)
+        first = self.form.tk_focusNext()
+        if first is not None:
+            first.focus_set()
+
+    @staticmethod
+    def script_page(notebook: ttk.Notebook, label: str, copy: Callable[[], None]) -> tk.Text:
+        """Put a copyable and scrollable script in a dedicated tab."""
+        frame = ttk.Frame(notebook)
+        notebook.add(frame, text=label)
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(0, weight=1)
+        widget = tk.Text(frame, height=5, width=40, wrap="word", state="disabled")
+        widget.grid(row=0, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(frame, command=widget.yview)
+        scroll.grid(row=0, column=1, sticky="ns")
+        widget.configure(yscrollcommand=scroll.set)
+        ttk.Button(frame, text=f"Copy {label}", command=copy).grid(row=1, column=0, sticky="e")
+        return widget
+
+    def show_configure(self) -> None:
+        """Return to the editable form and invalidate the previous confirmation."""
+        self.stage = "Configure"
+        self.step_label.configure(text=self.stage)
+        self.reviewed_inputs.clear()
+        self.confirmation.set("")
+        self.status_var.set("")
+        self.review_page.grid_remove()
+        self.result_page.grid_remove()
+        self.configure_page.grid()
+        self.back_btn.pack_forget()
+        self.run_btn.configure(text="Review")
+        self.run_btn.focus_set()
 
     # ── Script helpers ───────────────────────────────────────────────────────
 
-    def refresh_scripts(self) -> None:
+    def refresh_scripts(self) -> bool:
         """Update the script preview panels based on current form values."""
-        if self._on_generate_scripts_cb is None or self.cli_text is None:
-            return
+        if self._on_generate_scripts_cb is None:
+            return True
         try:
             cli, python = self._on_generate_scripts_cb(self.action, self.form.values())
-        except Exception:  # pylint: disable=broad-exception-caught
-            return
+        except (ValueError, KeyError, TypeError) as exc:
+            self.status_var.set(f"Check your inputs: {exc}")
+            return False
         self.set_text(self.cli_text, cli)
-        if self.python_text is not None:
-            self.set_text(self.python_text, python)
+        self.set_text(self.python_text, python)
+        return True
 
     @staticmethod
     def set_text(widget: tk.Text, content: str) -> None:
@@ -250,77 +250,74 @@ class ActionDialog(tk.Toplevel):
 
     def copy_cli(self) -> None:
         """Copy the generated AWS CLI script to the system clipboard."""
-        if self.cli_text is not None:
-            self.clipboard_clear()
-            self.clipboard_append(self.cli_text.get("1.0", "end").strip())
+        self.clipboard_clear()
+        self.clipboard_append(self.cli_text.get("1.0", "end").strip())
 
     def copy_python(self) -> None:
         """Copy the generated Python (boto3) script to the system clipboard."""
-        if self.python_text is not None:
-            self.clipboard_clear()
-            self.clipboard_append(self.python_text.get("1.0", "end").strip())
+        self.clipboard_clear()
+        self.clipboard_append(self.python_text.get("1.0", "end").strip())
 
     # ── Button actions ───────────────────────────────────────────────────────
 
     def on_run(self) -> None:
         """Validate the form, confirm destructive intent, then trigger execution."""
-        if self.running:
+        if self.stage == "Result":
             return
-        errors = self.form.validate()
-        if errors:
-            self.status_var.set("Required: " + "; ".join(errors))
-            return
-
         inputs = self.form.values()
-        if not self._confirm_before_run(inputs):
-            self.status_var.set("Cancelled — nothing was run.")
-            return
+        if self.stage == "Configure":
+            errors = self.form.validate()
+            if errors:
+                self.status_var.set(" · ".join(errors))
+                return
+            if needs_review(self.action):
+                self.reviewed_inputs = inputs.copy()
+                if not self.refresh_scripts():
+                    return
+                summary = [self.operation_label]
+                for field in self.action.input_fields:
+                    value = inputs.get(field.name)
+                    if value:
+                        summary.append(f"{field.label}: {'••••' if field.is_secret else value}")
+                self.set_text(self.summary, "\n".join(summary))
+                self.stage = "Review"
+                self.step_label.configure(text=self.stage)
+                self.configure_page.grid_remove()
+                self.review_page.grid()
+                self.status_var.set(warning_banner(self.action) or "")
+                self.run_btn.configure(text=self.operation_label)
+                self.back_btn.pack(side="right", padx=4)
+                self.back_btn.focus_set()
+                if self.confirm_entry:
+                    token = confirmation_text_for(self.action, inputs)
+                    self.confirm_prompt.set(f"Type {token} to confirm")
+                    self.confirm_entry.focus_set()
+                return
+        else:
+            inputs = self.reviewed_inputs.copy()
+            if needs_typed_confirmation(self.action) and self.confirmation.get() != confirmation_text_for(
+                self.action, inputs
+            ):
+                self.status_var.set("Enter the exact identifier to confirm.")
+                return
 
+        self.stage = "Result"
+        self.step_label.configure(text=self.stage)
+        self.configure_page.grid_remove()
+        self.review_page.grid_remove()
+        self.result_page.grid()
         self.running = True
-        self.run_btn.configure(state="disabled")
+        self.run_btn.pack_forget()
+        self.back_btn.pack_forget()
+        self.cancel_btn.configure(text="Close", state="disabled")
         self.status_var.set("Running…")
-        self.set_result_text("(waiting for result…)")
         if self._on_run_cb is not None:
             self._on_run_cb(self.action, inputs)
 
-    def _confirm_before_run(self, inputs: dict[str, str]) -> bool:
-        """Gate non-read-only actions behind review and (for deletes) typed confirmation.
-
-        Returns True if the user confirmed and execution should proceed, False if they
-        cancelled at any step (in which case nothing is run).
-        """
-        if not needs_review(self.action):
-            return True
-
-        cli, python = "", ""
-        if self._on_generate_scripts_cb is not None:
-            try:
-                cli, python = self._on_generate_scripts_cb(self.action, inputs)
-            except Exception:  # pylint: disable=broad-exception-caught
-                cli, python = "", ""
-
-        decision = ReviewDialog(self, self.action, cli, python).show_modal()
-        if not decision.confirmed:
-            return False
-
-        if needs_typed_confirmation(self.action):
-            expected = confirmation_text_for(self.action, inputs)
-            confirmation = TypedConfirmationDialog(
-                self,
-                title=f"Confirm — {self.action.display_name}",
-                prompt=(
-                    "This action is destructive and cannot be undone. Type the resource identifier below to proceed."
-                ),
-                expected_text=expected,
-            ).show_modal()
-            if not confirmation.confirmed:
-                return False
-
-        return True
-
     def on_cancel(self) -> None:
         """Close the dialog without running the action."""
-        self.destroy()
+        if not self.running:
+            self.destroy()
 
     # ── External API (called by MainWindow) ──────────────────────────────────
 
@@ -329,8 +326,8 @@ class ActionDialog(tk.Toplevel):
         self.status_var.set(text)
         if self.running:
             self.running = False
-            self.run_btn.configure(state="normal")
-            self.close_btn.configure(state="normal")
+            self.cancel_btn.configure(state="normal")
+            self.cancel_btn.focus_set()
 
     def _open_json_viewer(self) -> None:
         """Open the full-screen JSON tree viewer for the current result payload."""
@@ -341,6 +338,7 @@ class ActionDialog(tk.Toplevel):
     def set_result(self, raw: Any) -> None:
         """Display raw result data in the result panel."""
         self._raw_result = raw
+        self.json_button.state(["!disabled"])
         try:
             text = json.dumps(raw, indent=2, default=str)
         except TypeError:

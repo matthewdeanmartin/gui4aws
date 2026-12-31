@@ -39,6 +39,7 @@ SERVICE = ServiceDefinition(
                 ),
                 RowAction(
                     action_id=CREATE_QUEUE.action_id,
+                    placement="collection",
                     button_label="Create Queue",
                     prefill={},
                 ),

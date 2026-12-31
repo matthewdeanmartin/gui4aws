@@ -220,7 +220,7 @@ def test_status_bar(tk_root: tk.Tk) -> None:
     status_bar = StatusBar(tk_root, context)
 
     assert status_bar.status_var.get() == "Ready"
-    assert "region=us-east-1" in status_bar.context_var.get()
+    assert status_bar.context_var.get() == "boto3  ·  AWS  ·  us-east-1"
 
     status_bar.set_status("Busy")
     assert status_bar.status_var.get() == "Busy"

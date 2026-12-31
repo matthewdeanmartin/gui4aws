@@ -38,6 +38,7 @@ SERVICE = ServiceDefinition(
                 ),
                 RowAction(
                     action_id=CREATE_FUNCTION.action_id,
+                    placement="collection",
                     button_label="Create Function",
                     prefill={},
                 ),

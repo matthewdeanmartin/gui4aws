@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import tkinter as tk
 from collections.abc import Generator
-from typing import cast
 
 import pytest
 
-import gui4aws.gui.action_dialog as action_dialog_module
 from gui4aws.gui.action_dialog import ActionDialog
 from gui4aws.gui.action_form import ActionForm
 from gui4aws.services.aurora.actions import DELETE_DB_CLUSTER
@@ -53,25 +51,26 @@ def test_action_form_requires_multiline_content(tk_root: tk.Tk) -> None:
 
 
 def test_action_dialog_refreshes_multiline_scripts(tk_root: tk.Tk) -> None:
-    """Editing a multiline field live-updates the generated script preview."""
+    """Review uses the current contents of multiline inputs."""
     dialog: ActionDialog | None = None
     try:
         dialog = ActionDialog(
             tk_root,
             CREATE_SECRET,
+            prefill={"name": "demo-secret"},
             on_generate_scripts=lambda _action, inputs: (inputs.get("secret_string", ""), "python"),
         )
         tk_root.update_idletasks()
 
         # Dialog must expose the CLI text widget (script preview for write actions).
-        cli_text = cast(tk.Text, dialog.cli_text)
-        assert cli_text is not None
+        cli_text = dialog.cli_text
 
         # Editing the multiline field should refresh the script preview.
         widget = dialog.form.text_widgets["secret_string"]
         widget.insert("1.0", "updated secret")
         tk_root.update()
 
+        dialog.on_run()
         assert cli_text.get("1.0", "end-1c") == "updated secret"
 
         # The result text widget must exist and be scrollable.
@@ -82,29 +81,7 @@ def test_action_dialog_refreshes_multiline_scripts(tk_root: tk.Tk) -> None:
             dialog.destroy()
 
 
-class _StubDecision:
-    """Minimal stand-in for a dialog decision with a controllable confirmed flag."""
-
-    def __init__(self, confirmed: bool) -> None:
-        self.confirmed = confirmed
-
-
-def _stub_dialog_factory(confirmed: bool) -> type:
-    """Build a stub dialog whose ``show_modal`` returns a decision with ``confirmed``."""
-
-    class _StubDialog:
-        def __init__(self, *_args: object, **_kwargs: object) -> None:
-            pass
-
-        def show_modal(self) -> _StubDecision:
-            return _StubDecision(confirmed)
-
-    return _StubDialog
-
-
-def test_destructive_action_blocked_when_typed_confirmation_cancelled(
-    tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_destructive_action_blocked_when_typed_confirmation_cancelled(tk_root: tk.Tk) -> None:
     """A destructive action must NOT execute if the typed-confirmation step is cancelled."""
     ran: list[tuple[object, dict[str, str]]] = []
     dialog: ActionDialog | None = None
@@ -116,9 +93,8 @@ def test_destructive_action_blocked_when_typed_confirmation_cancelled(
             on_run=lambda action, inputs: ran.append((action, inputs)),
             on_generate_scripts=lambda _action, _inputs: ("cli", "python"),
         )
-        # Review passes, but the user cancels at the typed-name step.
-        monkeypatch.setattr(action_dialog_module, "ReviewDialog", _stub_dialog_factory(True))
-        monkeypatch.setattr(action_dialog_module, "TypedConfirmationDialog", _stub_dialog_factory(False))
+        dialog.on_run()
+        dialog.confirmation.set("wrong-name")
 
         dialog.on_run()
 
@@ -129,7 +105,7 @@ def test_destructive_action_blocked_when_typed_confirmation_cancelled(
             dialog.destroy()
 
 
-def test_destructive_action_runs_when_fully_confirmed(tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_destructive_action_runs_when_fully_confirmed(tk_root: tk.Tk) -> None:
     """A destructive action executes only after review AND typed confirmation pass."""
     ran: list[tuple[object, dict[str, str]]] = []
     dialog: ActionDialog | None = None
@@ -141,8 +117,8 @@ def test_destructive_action_runs_when_fully_confirmed(tk_root: tk.Tk, monkeypatc
             on_run=lambda action, inputs: ran.append((action, inputs)),
             on_generate_scripts=lambda _action, _inputs: ("cli", "python"),
         )
-        monkeypatch.setattr(action_dialog_module, "ReviewDialog", _stub_dialog_factory(True))
-        monkeypatch.setattr(action_dialog_module, "TypedConfirmationDialog", _stub_dialog_factory(True))
+        dialog.on_run()
+        dialog.confirmation.set("prod-db")
 
         dialog.on_run()
 

@@ -38,12 +38,13 @@ def test_sqs_create_and_list_queues(robotocore: RobotocoreManager) -> None:
     from gui4aws.services.sqs.views import to_queue_summaries
 
     context = ctx(robotocore)
-    context.execute(CREATE_QUEUE, inputs={"queue_name": "rc-queue-1", "visibility_timeout": "30"})
+    created = context.execute(CREATE_QUEUE, inputs={"queue_name": "rc-queue-1", "visibility_timeout": "30"})
 
+    assert isinstance(created, Boto3Result), created
     result = context.execute(LIST_QUEUES, inputs={})
     assert isinstance(result, Boto3Result)
     summaries = to_queue_summaries(result.response)
-    assert any(s.name == "rc-queue-1" for s in summaries)
+    assert any(s.name == "rc-queue-1" and str(s.visibility_timeout) == "30" for s in summaries)
 
 
 def test_sqs_send_and_receive_message(robotocore: RobotocoreManager) -> None:
@@ -207,9 +208,9 @@ def test_aurora_create_cluster_and_describe(robotocore: RobotocoreManager) -> No
 
     result = context.execute(DESCRIBE_DB_CLUSTERS, inputs={})
     assert isinstance(result, Boto3Result)
-    from gui4aws.services.aurora.views import to_db_cluster_summaries
+    from gui4aws.services.aurora.views import to_cluster_summaries
 
-    summaries = to_db_cluster_summaries(result.response)
+    summaries = to_cluster_summaries(result.response)
     assert any(s.cluster_identifier == "rc-cluster-1" for s in summaries)
 
 

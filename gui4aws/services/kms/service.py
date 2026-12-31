@@ -59,6 +59,7 @@ SERVICE = ServiceDefinition(
             row_actions=(
                 RowAction(
                     action_id=CREATE_ALIAS.action_id,
+                    placement="collection",
                     button_label="Create Alias",
                     prefill={},
                 ),

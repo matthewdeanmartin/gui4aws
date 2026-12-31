@@ -53,6 +53,7 @@ SERVICE = ServiceDefinition(
                 ),
                 RowAction(
                     action_id=CREATE_LOG_GROUP.action_id,
+                    placement="collection",
                     button_label="Create Log Group",
                     prefill={},
                 ),

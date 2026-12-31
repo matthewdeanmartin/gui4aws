@@ -23,6 +23,7 @@ from gui4aws.gui.script_editor_panel import ScriptEditorPanel
 from gui4aws.gui.server_manager_mixin import ServerManagerMixin
 from gui4aws.gui.sidebar import Sidebar, SidebarSelection
 from gui4aws.gui.status_bar import StatusBar
+from gui4aws.gui.theme import apply_theme
 from gui4aws.gui.toolbar import Toolbar
 from gui4aws.gui.window_helpers import build_about_text as _build_about_text
 from gui4aws.gui.window_helpers import extract_choices_from_raw as _extract_choices_from_raw
@@ -37,7 +38,15 @@ from gui4aws.gui.window_helpers import resolved_filter_values as _resolved_filte
 from gui4aws.gui.window_helpers import seed_filter_values as _seed_filter_values
 from gui4aws.gui.window_helpers import source_inputs_from_values as _source_inputs_from_values
 from gui4aws.gui.worker import SerialWorker
-from gui4aws.models import ActionDefinition, EagerChoiceSource, RiskLevel, RowAction, SubAction
+from gui4aws.models import (
+    ActionDefinition,
+    EagerChoiceSource,
+    NavigationItem,
+    RiskLevel,
+    RowAction,
+    ServiceDefinition,
+    SubAction,
+)
 from gui4aws.moto_server import MotoServerManager
 from gui4aws.robotocore_server import RobotocoreManager
 
@@ -79,6 +88,7 @@ class MainWindow(ServerManagerMixin):
         self.context = context
         self.root = root or tk.Tk()
         self.root.title("gui4aws — AWS Think Console")
+        apply_theme(self.root)
         _maximize_window(self.root)
 
         self.results_queue: queue.Queue[Any] = queue.Queue()
@@ -104,13 +114,15 @@ class MainWindow(ServerManagerMixin):
 
         self.sidebar = Sidebar(self.root, context.registry, on_select=self.on_sidebar_select)
         self.sidebar.grid(row=1, column=0, sticky="nsw")
+        self.root.bind("<Control-l>", lambda _: self.sidebar.search.focus_set())
 
         self.content_tabs = ttk.Notebook(self.root)
         self.content_tabs.grid(row=1, column=1, sticky="nsew")
 
+        diagnostics = ttk.Notebook(self.content_tabs)
         self.main_panel = MainPanel(self.content_tabs)
         self.moto_output_panel = DiagnosticPanel(
-            self.content_tabs,
+            diagnostics,
             actions=(
                 ("Restart Moto", self.restart_moto),
                 ("Reset Moto State", self.reset_moto_state),
@@ -118,7 +130,7 @@ class MainWindow(ServerManagerMixin):
             ),
         )
         self.robotocore_panel = RobotocorePanel(
-            self.content_tabs,
+            diagnostics,
             # Start/Stop route through the Target selector so Moto/Robotocore stay
             # mutually exclusive; Restart/Reset/Pull manage an already-running one.
             on_start=lambda: self.on_target_changed(EndpointMode.ROBOTOCORE),
@@ -127,19 +139,20 @@ class MainWindow(ServerManagerMixin):
             on_reset=self.robotocore_reset_state,
             on_pull=self.robotocore_pull,
         )
-        self.queue_panel = QueueDiagnosticsPanel(self.content_tabs, on_clear=self.clear_request_queue)
+        self.queue_panel = QueueDiagnosticsPanel(diagnostics, on_clear=self.clear_request_queue)
         self.cache_panel = CacheDiagnosticsPanel(
-            self.content_tabs,
+            diagnostics,
             on_clear_selected=self.clear_selected_cache_entry,
             on_clear_all=self.clear_all_cache_entries,
         )
         self.script_editor = ScriptEditorPanel(self.content_tabs)
         self.content_tabs.add(self.main_panel, text="Browser")
         self.content_tabs.add(self.script_editor, text="Script Editor")
-        self.content_tabs.add(self.moto_output_panel, text="Moto Output")
-        self.content_tabs.add(self.robotocore_panel, text="Robotocore")
-        self.content_tabs.add(self.queue_panel, text="Request Queue")
-        self.content_tabs.add(self.cache_panel, text="Cache")
+        self.content_tabs.add(diagnostics, text="Diagnostics")
+        diagnostics.add(self.moto_output_panel, text="Moto Output")
+        diagnostics.add(self.robotocore_panel, text="Robotocore")
+        diagnostics.add(self.queue_panel, text="Request Queue")
+        diagnostics.add(self.cache_panel, text="Cache")
 
         self.status_bar = StatusBar(self.root, context)
         self.status_bar.grid(row=2, column=0, columnspan=2, sticky="ew")
@@ -147,6 +160,7 @@ class MainWindow(ServerManagerMixin):
         self.root.grid_columnconfigure(1, weight=1)
         self.root.grid_rowconfigure(1, weight=1)
 
+        self.connection = self.connection_identity()
         self.current_action: ActionDefinition | None = None
         self.current_inputs: dict[str, str] = {}
         self.current_sub_action: Any = None
@@ -154,12 +168,15 @@ class MainWindow(ServerManagerMixin):
         self.current_nav: Any = None
         # Bumped on every nav switch; workers check this to drop stale results.
         self.nav_generation: int = 0
+        self.choice_sequence = 0
+        self.choice_requests: dict[str, int] = {}
         # Single worker thread — see SerialWorker docstring for rationale.
         self.action_queue = SerialWorker()
         self.root.after(50, self.poll_queue)
         self.root.after(1000, self.refresh_diagnostics)
 
         # Pagination state — reset on every nav selection / manual refresh.
+        self.page_action: ActionDefinition | None = None
         self._page_base_inputs: dict[str, str] = {}
         self._page_tokens: list[str | None] = [None]  # tokens[i] = token used to reach page i
         self._page_idx: int = 0
@@ -265,8 +282,33 @@ class MainWindow(ServerManagerMixin):
 
     # ── Toolbar ───────────────────────────────────────────────────────────────
 
+    def connection_identity(self) -> tuple[Any, ...]:
+        """Identify the target, account context and region behind the visible resource list."""
+        ctx = self.context
+        return ctx.endpoint_config, ctx.profile_name, ctx.region_name, ctx.mode
+
+    def target_ready(self) -> bool:
+        """Keep reads and actions on hold while the selected endpoint is being configured."""
+        if self.toolbar.selected_target() is self.context.endpoint_config.mode:
+            return True
+        self.status_bar.set_status("Waiting for the selected target")
+        return False
+
     def on_toolbar_changed(self) -> None:
         """Refresh the status bar when toolbar settings (profile, region) change."""
+        connection = self.connection_identity()
+        if connection != self.connection:
+            self.connection = connection
+            self.choice_requests.clear()
+            self.nav_generation += 1
+            self.current_nav = None
+            self.current_sub_action = None
+            self.current_action = None
+            self.main_panel.clear_for_navigation()
+            self.sidebar.tree.selection_remove(*self.sidebar.tree.selection())
+            self.main_panel.collection_title.configure(text="Resource browser")
+            self.main_panel.filter_bar.grid_remove()
+            self.main_panel.set_empty_message("Choose a resource type for this connection.")
         self.status_bar.refresh_context()
         self._save_config()
 
@@ -311,6 +353,11 @@ class MainWindow(ServerManagerMixin):
         if mode is current and mode is not EndpointMode.CUSTOM:
             return
 
+        if mode is EndpointMode.CUSTOM and not self.toolbar.endpoint_url_var.get().strip():
+            self.status_bar.set_status("Enter a Custom endpoint URL")
+            self.toolbar.url_entry.focus_set()
+            return
+
         # Leaving an emulator stops it. The async *_stopped result re-syncs the UI.
         if current is EndpointMode.MOTO and mode is not EndpointMode.MOTO and self.moto_manager.running:
             self._stop_moto_for_target_switch()
@@ -327,11 +374,7 @@ class MainWindow(ServerManagerMixin):
             self.status_bar.set_status("Target: AWS")
             self.on_toolbar_changed()
         elif mode is EndpointMode.CUSTOM:
-            url = self.toolbar.endpoint_url_var.get().strip() or None
-            if url is None:
-                self.status_bar.set_status("Enter a Custom endpoint URL")
-                self.toolbar.url_entry.focus_set()
-                return
+            url = self.toolbar.endpoint_url_var.get().strip()
             self.context.set_endpoint(EndpointMode.CUSTOM, url)
             self.toolbar.set_target(EndpointMode.CUSTOM)
             self.status_bar.set_status(f"Target: Custom ({url})")
@@ -424,6 +467,9 @@ class MainWindow(ServerManagerMixin):
         so a worker that's still in flight for the previously-selected child
         nav gets its result dropped on arrival.
         """
+        if not self.target_ready():
+            return
+        self.choice_requests.clear()
         # Bump generation unconditionally on every sidebar selection,
         # including transitions to a service-row (item_id=None). Any in-flight
         # worker from the previous nav is now stale.
@@ -435,8 +481,15 @@ class MainWindow(ServerManagerMixin):
             logger.warning("sidebar selected unknown service %r", selection.service_id)
             return
         if selection.item_id is None:
-            # Service-row selection — nothing to load, but we already bumped
-            # the generation above so stale results from the prior nav drop.
+            self.switch_to_browser()
+            self.main_panel.clear_for_navigation()
+            self.current_nav = None
+            self.current_sub_action = None
+            self.current_service_id = service.service_id
+            self.main_panel.collection_title.configure(text=service.display_name)
+            self.main_panel.filter_bar.grid_remove()
+            self.main_panel.set_empty_message(f"Choose a resource type under {service.display_name}.")
+            self.status_bar.set_status("Ready")
             return
         nav = next((item for item in service.navigation_items if item.item_id == selection.item_id), None)
         if nav is None:
@@ -445,7 +498,9 @@ class MainWindow(ServerManagerMixin):
             )
             return
 
+        self.switch_to_browser()
         self.main_panel.clear_for_navigation()
+        self.main_panel.set_location(service.display_name, nav.display_name)
         self._reset_pagination()
 
         self.current_sub_action = nav.sub_action
@@ -479,6 +534,10 @@ class MainWindow(ServerManagerMixin):
         # are fired when their dependency picks up a value.
         self.dispatch_eager_choices(service, nav, only_independent=True)
 
+        self.load_collection(service, nav)
+
+    def load_collection(self, service: ServiceDefinition, nav: NavigationItem) -> None:
+        """Run the collection read or explain which parent must be selected first."""
         if nav.default_action_id is None:
             return
 
@@ -492,13 +551,19 @@ class MainWindow(ServerManagerMixin):
         # eager-choice load (or the user) will trigger the first refresh.
         inputs = self.main_panel.filter_values()
         if self.missing_required(nav, inputs):
-            self.status_bar.set_status("Pick a value above and click Refresh")
+            missing = next(field for field in nav.filter_fields if field.required and not inputs.get(field.name))
+            self.main_panel.set_empty_message(
+                missing.help_text or f"Choose {missing.label.lower()} to load {nav.display_name.lower()}."
+            )
+            self.status_bar.set_status("Waiting for selection")
             return
 
         self.run_action(action, inputs=self.contextual_action_inputs(action, inputs))
 
     def refresh_current_nav(self, values: dict[str, str]) -> None:
         """Re-run the current nav's default action with the filter-bar values."""
+        if not self.target_ready():
+            return
         nav = getattr(self, "current_nav", None)
         service_id = self.current_service_id
         if nav is None or service_id is None or nav.default_action_id is None:
@@ -536,9 +601,9 @@ class MainWindow(ServerManagerMixin):
                 continue
             if field_name not in source.depends_on:
                 continue
+            self.choice_requests.pop(fname, None)
+            self.main_panel.set_filter_choices(fname, [])
             if not value.strip():
-                # Dependency cleared — wipe the dependent dropdown.
-                self.main_panel.set_filter_choices(fname, [])
                 continue
             self.launch_eager_fetch(service, fname, source)
 
@@ -587,31 +652,26 @@ class MainWindow(ServerManagerMixin):
                     return
                 inputs[source_param] = v
 
-        generation = self.nav_generation
+        self.choice_sequence += 1
+        request = self.choice_sequence
+        self.choice_requests[field_name] = request
 
         def worker() -> None:
             try:
                 result = self.context.execute(src_action, inputs)
-            except Exception as exc:
-                logger.warning("eager_choice fetch failed for %s: %s", field_name, exc)
-                return
-            raw = getattr(result, "response", None) or getattr(result, "parsed_json", None)
-            if raw is None:
-                return
-            try:
+                raw = getattr(result, "response", None) or getattr(result, "parsed_json", None)
+                if raw is None:
+                    raise ValueError(getattr(result, "message", "No response"))
                 choices = self.extract_choices_from_raw(source.jmespath, raw)
             except Exception as exc:
-                logger.warning("eager_choice JMESPath failed for %s: %s", field_name, exc)
+                self.results_queue.put(("choice_error", field_name, str(exc), request))
                 return
-            self.results_queue.put(("choices", field_name, choices, generation))
+            self.results_queue.put(("choices", field_name, choices, request))
 
-        # Route through the same single-worker queue as default actions, so
-        # rapid nav switching can't pile up parallel eager fetches. Stale
-        # generations skipped at dispatch time.
+        # A list refresh may follow a parent selection immediately. Only a change
+        # to the destination or the source field supersedes its pending choices.
         self.action_queue.submit(
-            worker,
-            lambda gen=generation: gen == self.nav_generation,
-            f"choices {field_name}",
+            worker, lambda: self.choice_requests.get(field_name) == request, f"choices {field_name}"
         )
 
     def extract_choices_from_raw(self, jmespath_expression: str, raw: Any) -> list[str]:
@@ -712,7 +772,10 @@ class MainWindow(ServerManagerMixin):
                 self.context.execute(source_action, source_inputs)
             self.context.execute(default_action, self.nav_action_inputs(nav, values))
 
-        self.action_queue.submit(warm_nav, lambda: True, f"cache warm {service.service_id}.{nav.item_id}")
+        connection = self.connection_identity()
+        self.action_queue.submit(
+            warm_nav, lambda: connection == self.connection_identity(), f"cache warm {service.service_id}.{nav.item_id}"
+        )
 
     def schedule_cache_refreshes_for_action(self, action: ActionDefinition) -> None:
         """Invalidate cache and schedule warming for nav items affected by an action."""
@@ -757,7 +820,7 @@ class MainWindow(ServerManagerMixin):
         self._page_token_input_key = None
         self.main_panel.clear_pagination()
 
-    def _update_pagination_from_response(self, raw_response: Any) -> None:
+    def _update_pagination_from_response(self, raw_response: Any, action: ActionDefinition) -> None:
         """Detect a next-page token in the response and show/hide the pagination bar."""
         # Guard: if pagination state was never initialized (e.g. in tests that use
         # object.__new__), skip silently rather than crashing.
@@ -778,6 +841,7 @@ class MainWindow(ServerManagerMixin):
                     token_input_key = inp_key
                     break
 
+        self.page_action = action
         self._page_next_token = next_token
         if token_input_key:
             self._page_token_input_key = token_input_key
@@ -812,7 +876,7 @@ class MainWindow(ServerManagerMixin):
             self.main_panel.clear_pagination()
 
     def _on_next_page(self) -> None:
-        if self._page_next_token is None or self.current_action is None:
+        if self._page_next_token is None or self.page_action is None:
             return
         self._page_idx += 1
         token = self._page_tokens[self._page_idx] if self._page_idx < len(self._page_tokens) else self._page_next_token
@@ -820,10 +884,10 @@ class MainWindow(ServerManagerMixin):
         if token and self._page_token_input_key:
             inputs[self._page_token_input_key] = token
         self.nav_generation += 1
-        self.run_action(self.current_action, inputs)
+        self.run_action(self.page_action, inputs)
 
     def _on_prev_page(self) -> None:
-        if self._page_idx <= 0 or self.current_action is None:
+        if self._page_idx <= 0 or self.page_action is None:
             return
         self._page_idx -= 1
         inputs = dict(self._page_base_inputs)
@@ -831,7 +895,7 @@ class MainWindow(ServerManagerMixin):
         if token and self._page_token_input_key:
             inputs[self._page_token_input_key] = token
         self.nav_generation += 1
-        self.run_action(self.current_action, inputs)
+        self.run_action(self.page_action, inputs)
 
     def on_sub_action_row_select(self, row: Any) -> None:
         """Fire the sub_action when a row is selected and show results in the sub-panel."""
@@ -860,6 +924,9 @@ class MainWindow(ServerManagerMixin):
             except Exception as exc:
                 self.results_queue.put(("sub_error", sub, str(exc), generation))
                 return
+            if hasattr(result, "exception_class"):
+                self.results_queue.put(("sub_error", sub, result.message, generation))
+                return
             self.results_queue.put(("sub_ok", sub, (result, dict(inputs)), generation))
 
         # Same serialised queue as default actions and eager fetches; capture
@@ -884,6 +951,8 @@ class MainWindow(ServerManagerMixin):
         Sentinel action IDs (``cdk://launch``, ``terraform://launch``) open
         their respective specialist dialogs instead of a generic ActionDialog.
         """
+        if not self.target_ready():
+            return
         # ── Sentinel: CDK launcher ────────────────────────────────────────────
         if row_action.action_id == "cdk://launch":
             from gui4aws.gui.cdk_dialog import CdkDialog
@@ -954,7 +1023,7 @@ class MainWindow(ServerManagerMixin):
         for field in action.input_fields:
             if field.name not in prefill and field.name in filter_values and filter_values[field.name]:
                 prefill[field.name] = filter_values[field.name]
-        self.open_action_dialog(action, prefill=prefill)
+        self.open_action_dialog(action, prefill=prefill, operation_label=row_action.button_label)
 
     def on_sub_row_action(self, service_id: str, row_action: RowAction, row: Any) -> None:
         """Open an ActionDialog for the currently selected sub-row."""
@@ -967,16 +1036,29 @@ class MainWindow(ServerManagerMixin):
 
     # ── ActionDialog ──────────────────────────────────────────────────────────
 
-    def open_action_dialog(self, action: ActionDefinition, prefill: dict[str, str]) -> None:
+    def open_action_dialog(self, action: ActionDefinition, prefill: dict[str, str], operation_label: str = "") -> None:
         """Open a combined ActionDialog for the given action."""
         dialog = ActionDialog(
             self.root,
             action,
             prefill=prefill,
-            on_run=self.dialog_run,
+            destination="  ·  ".join(
+                filter(
+                    None,
+                    (
+                        self.context.endpoint_config.mode.display_label,
+                        self.context.endpoint_config.resolved_url(),
+                        self.context.profile_name,
+                        self.context.region_name,
+                    ),
+                )
+            ),
+            operation_label=operation_label,
+            on_run=partial(self.dialog_run, connection=self.connection_identity()),
             on_generate_scripts=self.generate_scripts,
         )
         self.active_dialog = dialog
+        dialog.grab_set()
 
     def generate_scripts(self, action: ActionDefinition, inputs: dict[str, str]) -> tuple[str, str]:
         """Generate AWS CLI and Boto3 scripts for the given action and inputs."""
@@ -998,13 +1080,12 @@ class MainWindow(ServerManagerMixin):
         )
         return cli, python
 
-    def dialog_run(self, action: ActionDefinition, inputs: dict[str, str]) -> None:
-        """Execute an action from the ActionDialog.
-
-        Called when the user clicks Run in the combined ActionDialog.
-        """
-        cli, python = self.generate_scripts(action, inputs)
-        self.main_panel.show_scripts(cli, python)
+    def dialog_run(self, action: ActionDefinition, inputs: dict[str, str], *, connection: tuple[Any, ...]) -> None:
+        """Execute the reviewed operation only on the connection shown in the dialog."""
+        if connection != self.connection_identity() or not self.target_ready():
+            if self.active_dialog:
+                self.active_dialog.set_status("Connection changed. Open the action again to review its destination.")
+            return
         self.run_action(action, inputs)
 
     # ── Action execution ──────────────────────────────────────────────────────
@@ -1029,8 +1110,16 @@ class MainWindow(ServerManagerMixin):
             except Exception as exc:
                 logger.exception("text_generator failed for %s", action.action_id)
                 self.main_panel.output_panel.set_error(f"Text generation failed: {exc}")
+                if self.active_dialog and self.active_dialog.winfo_exists() and self.active_dialog.running:
+                    self.active_dialog.set_status("Text generation failed.")
+                    self.active_dialog.set_result_text(str(exc))
                 return
             self.main_panel.show_output(generated, None, cli="")
+            self.main_panel.set_output_visible(True)
+            self.main_panel.set_empty_message(action.display_name)
+            if self.active_dialog and self.active_dialog.winfo_exists() and self.active_dialog.running:
+                self.active_dialog.set_status("Done.")
+                self.active_dialog.set_result_text(generated)
             self.status_bar.set_status("Ready")
             return
 
@@ -1228,6 +1317,12 @@ class MainWindow(ServerManagerMixin):
             sub = action  # reusing the action slot for SubAction
             result, sub_inputs = payload
             raw = getattr(result, "response", None) or getattr(result, "parsed_json", None)
+            selected = self.main_panel.current_row
+            if isinstance(sub, SubAction) and any(
+                str(getattr(selected, attr, "")) != str(sub_inputs.get(field, ""))
+                for field, attr in sub.prefill.items()
+            ):
+                return
             if raw is not None and isinstance(sub, SubAction):
                 try:
                     service = self.context.registry.get(self.current_service_id or "")
@@ -1241,10 +1336,16 @@ class MainWindow(ServerManagerMixin):
             return
 
         if kind == "sub_error":
+            self.main_panel.output_panel.set_error(f"Could not load related resources: {payload}")
             logger.warning("sub-panel fetch failed: %s", payload)
             return
 
-        if kind == "choices":
+        if kind in ("choices", "choice_error"):
+            if self.choice_requests.get(str(action)) != generation:
+                return
+            if kind == "choice_error":
+                self.main_panel.output_panel.set_error(f"Could not load {action} choices: {payload}")
+                return
             # action slot carries the field name here.
             field_name = str(action)
             # Auto-select only for *required* fields — for optional ones, blank
@@ -1266,12 +1367,16 @@ class MainWindow(ServerManagerMixin):
         if isinstance(action, ActionDefinition):
             self.record_history(action, kind, payload)
 
+        dialog = self.active_dialog
+        if dialog and (not dialog.winfo_exists() or not dialog.running or dialog.action != action):
+            dialog = None
+
         if kind == "error":
             self.status_bar.set_status("Error")
             self.main_panel.output_panel.set_error(str(payload))
-            if self.active_dialog and self.active_dialog.winfo_exists():
-                self.active_dialog.set_status(f"Error: {payload}")
-                self.active_dialog.set_result({"error": str(payload)})
+            if dialog:
+                dialog.set_status(f"Error: {payload}")
+                dialog.set_result({"error": str(payload)})
             return
 
         if hasattr(payload, "exception_class"):
@@ -1282,9 +1387,9 @@ class MainWindow(ServerManagerMixin):
             act_id = getattr(action, "action_id", str(action))
             logger.error("action %s failed: %s", act_id, full_message)
             self.main_panel.output_panel.set_error(full_message)
-            if self.active_dialog and self.active_dialog.winfo_exists():
-                self.active_dialog.set_status(f"Failed: {full_message}")
-                self.active_dialog.set_result({"error": full_message})
+            if dialog:
+                dialog.set_status(f"Failed: {full_message}")
+                dialog.set_result({"error": full_message})
             return
 
         self.status_bar.set_status("Ready")
@@ -1292,10 +1397,10 @@ class MainWindow(ServerManagerMixin):
         raw_response: Any = getattr(payload, "response", None) or getattr(payload, "parsed_json", None)
 
         # Update dialog status and show result if it's still open.
-        if self.active_dialog and self.active_dialog.winfo_exists():
-            self.active_dialog.set_status("Done.")
+        if dialog:
+            dialog.set_status("Done.")
             if raw_response is not None:
-                self.active_dialog.set_result(raw_response)
+                dialog.set_result(raw_response)
 
         if isinstance(action, ActionDefinition):
             # Record every successful action in the Script Editor.
@@ -1321,7 +1426,12 @@ class MainWindow(ServerManagerMixin):
                 self.main_panel.show_output(generated, raw_response, cli=_cli)
                 return
 
-            if view is not None and raw_response is not None:
+            nav = getattr(self, "current_nav", None)
+            if (
+                view is not None
+                and raw_response is not None
+                and (nav is None or nav.default_action_id == action.action_id)
+            ):
                 try:
                     rows = view(raw_response)
                 except Exception as exc:
@@ -1333,7 +1443,7 @@ class MainWindow(ServerManagerMixin):
                 count = len(rows)
                 _cli = getattr(self.main_panel, "scripts_cli", "")
                 self.main_panel.show_output(f"{count} {'item' if count == 1 else 'items'}", raw_response, cli=_cli)
-                self._update_pagination_from_response(raw_response)
+                self._update_pagination_from_response(raw_response, action)
                 return
 
             _cli = getattr(self.main_panel, "scripts_cli", "")

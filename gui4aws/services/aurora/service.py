@@ -43,6 +43,7 @@ SERVICE = ServiceDefinition(
             row_actions=(
                 RowAction(
                     action_id=CREATE_DB_CLUSTER.action_id,
+                    placement="collection",
                     button_label="Create Cluster",
                     prefill={},
                 ),
@@ -53,6 +54,7 @@ SERVICE = ServiceDefinition(
                 ),
                 RowAction(
                     action_id=CREATE_DB_CLUSTER_SNAPSHOT.action_id,
+                    placement="primary",
                     button_label="Create Snapshot",
                     prefill={"cluster_identifier": "cluster_identifier"},
                 ),
@@ -154,6 +156,7 @@ SERVICE = ServiceDefinition(
             row_actions=(
                 RowAction(
                     action_id=CREATE_DB_INSTANCE.action_id,
+                    placement="collection",
                     button_label="Create Instance",
                     prefill={},
                 ),

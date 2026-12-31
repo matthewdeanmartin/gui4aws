@@ -56,6 +56,7 @@ SERVICE = ServiceDefinition(
                 ),
                 RowAction(
                     action_id="terraform://launch",
+                    placement="collection",
                     button_label="Terraform",
                     prefill={},
                 ),
